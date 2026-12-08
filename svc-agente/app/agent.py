@@ -61,11 +61,29 @@ class AgentError(Exception):
 
 
 @dataclass
+class UsoLLM:
+    """Consumo del LLM en una respuesta: modelo, proveedor y tokens.
+
+    Los tokens suman TODAS las llamadas al LLM del turno (una pregunta tecnica hace
+    varias: pedir herramientas y responder). tokens_entrada incluye el prompt del
+    sistema, el historial, la pregunta y los resultados de las herramientas.
+    """
+
+    modelo: str
+    proveedor: str
+    tokens_entrada: int = 0
+    tokens_salida: int = 0
+    tokens_totales: int = 0
+    llamadas_llm: int = 0
+
+
+@dataclass
 class AgentReply:
-    """Respuesta final del agente y las fuentes de lo que consulto para darla."""
+    """Respuesta final del agente, las fuentes de lo que consulto y el uso del LLM."""
 
     answer: str
     sources: list[str] = field(default_factory=list)
+    uso: UsoLLM | None = None
 
 
 def build_llm() -> ChatGroq:
@@ -296,7 +314,31 @@ def chat_with_sources(message: str, history: History | None = None) -> AgentRepl
     if not answer:
         logger.error("El LLM solo devolvio la linea de fuentes")
         raise AgentError("El LLM devolvio una respuesta vacia")
-    return AgentReply(answer=answer, sources=extract_sources(result, cited))
+    return AgentReply(
+        answer=answer,
+        sources=extract_sources(result, cited),
+        uso=extract_usage(result[len(messages):]),
+    )
+
+
+def extract_usage(messages: Sequence[BaseMessage]) -> UsoLLM:
+    """Suma los tokens de los AIMessage generados en este turno.
+
+    Groq (y los demas chat models de LangChain) reportan el consumo en
+    usage_metadata de cada AIMessage. El modelo es el que reporta el proveedor en
+    response_metadata; si no viene, el configurado en .env.
+    """
+    uso = UsoLLM(modelo=settings.llm_model, proveedor=settings.llm_provider)
+    for m in messages:
+        if not isinstance(m, AIMessage):
+            continue
+        uso.llamadas_llm += 1
+        metadata = m.usage_metadata or {}
+        uso.tokens_entrada += metadata.get("input_tokens", 0)
+        uso.tokens_salida += metadata.get("output_tokens", 0)
+        uso.tokens_totales += metadata.get("total_tokens", 0)
+        uso.modelo = (m.response_metadata or {}).get("model_name") or uso.modelo
+    return uso
 
 
 def chat(message: str, history: History | None = None) -> str:

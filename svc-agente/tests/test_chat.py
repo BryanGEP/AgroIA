@@ -1,10 +1,15 @@
 """Tests del endpoint POST /chat. El LLM es un modelo falso: nunca se llama a Groq real."""
+import json
+import logging
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app import bitacora
+from app.bitacora import registrar
+from app.config import settings
 from app.main import app
 from app.memory import memory
 from tests.fakes import failing_model, fake_model
@@ -127,6 +132,74 @@ def test_historial_invalido_se_rechaza(history):
         resp = client.post("/chat", json={"message": "Hola", "history": history})
 
     assert resp.status_code == 422
+
+
+def _respuesta_con_uso(texto: str, entrada: int, salida: int) -> AIMessage:
+    """AIMessage como los de Groq: con usage_metadata y el modelo en response_metadata."""
+    return AIMessage(
+        content=texto,
+        usage_metadata={"input_tokens": entrada, "output_tokens": salida, "total_tokens": entrada + salida},
+        response_metadata={"model_name": "openai/gpt-oss-120b"},
+    )
+
+
+def test_log_estructurado_de_respuesta_con_modelo_proveedor_y_tokens():
+    modelo = fake_model(_respuesta_con_uso("La roña es un hongo.", 1200, 80))
+
+    with patch("app.agent.get_llm", return_value=modelo), patch(
+        "app.main.registrar", wraps=registrar
+    ) as espia:
+        resp = client.post("/chat", json={"message": "¿Qué es la roña?", "session_id": "s-log"})
+
+    assert resp.status_code == 200
+    espia.assert_called_once()
+    evento, *_ = espia.call_args.args
+    campos = espia.call_args.kwargs
+    assert evento == "chat_respuesta"
+    assert campos["session_id"] == "s-log"
+    assert campos["pregunta"] == "¿Qué es la roña?"
+    assert campos["response"] == "La roña es un hongo."
+    assert campos["fuentes"] == []
+    assert campos["modelo"] == "openai/gpt-oss-120b"
+    assert campos["proveedor"] == settings.llm_provider
+    assert (campos["tokens_entrada"], campos["tokens_salida"], campos["tokens_totales"]) == (1200, 80, 1280)
+    assert campos["llamadas_llm"] == 1
+    assert isinstance(campos["duracion_ms"], int)
+
+
+def test_log_estructurado_cuando_falla_el_llm():
+    with patch("app.agent.get_llm", return_value=failing_model()), patch(
+        "app.main.registrar", wraps=registrar
+    ) as espia:
+        client.post("/chat", json={"message": "Hola", "session_id": "s-err"})
+
+    evento, nivel = espia.call_args.args
+    assert evento == "chat_error"
+    assert nivel == logging.ERROR
+    assert espia.call_args.kwargs["pregunta"] == "Hola"
+    assert espia.call_args.kwargs["proveedor"] == settings.llm_provider
+
+
+def test_registrar_escribe_una_linea_json():
+    lineas = []
+
+    class _Captura(logging.Handler):
+        def emit(self, record):
+            lineas.append(record.getMessage())
+
+    captura = _Captura()
+    bitacora.logger.addHandler(captura)
+    try:
+        registrar("chat_respuesta", pregunta="¿Qué es la roña?", tokens_entrada=10)
+    finally:
+        bitacora.logger.removeHandler(captura)
+
+    registro = json.loads(lineas[0])
+    assert registro["evento"] == "chat_respuesta"
+    assert registro["pregunta"] == "¿Qué es la roña?"  # acentos legibles, sin ñ
+    assert "ñ" in lineas[0]
+    assert registro["tokens_entrada"] == 10
+    assert registro["fecha"].endswith("Z")
 
 
 def test_health():
