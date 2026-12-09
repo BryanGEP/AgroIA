@@ -1,0 +1,2 @@
+# El modelo es binario: que git nunca le cambie fines de linea (romperia su sha256).
+*.onnx binary

@@ -1,4 +1,5 @@
-# svc-agente con su Postgres + pgvector para la base de conocimiento (RAG).
+# svc-agente con su Postgres + pgvector para la base de conocimiento (RAG) y svc-vision
+# (modelo de vision del panel de diagnosticos).
 #
 #   docker compose up -d postgres                         # solo la base (desarrollo local)
 #   docker compose up -d --build                          # agente + base
@@ -25,6 +26,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       # El modelo de embeddings se descarga una vez y queda en el volumen.
       HF_HOME: /cache/huggingface
+      # El panel de diagnosticos reenvia las fotos a svc-vision por la red de Docker.
+      VISION_URL: http://svc-vision:8000
     volumes:
       - modelos-hf:/cache/huggingface
     ports:
@@ -32,6 +35,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      svc-vision:
+        condition: service_started
+
+  # Modelo de vision (sano / rona / antracnosis) para el panel de diagnosticos.
+  # Su codigo esta en ../svc-vision; el navegador no lo llama directo, sino por svc-agente.
+  svc-vision:
+    build: ../svc-vision
+    ports:
+      - "127.0.0.1:${VISION_PORT:-8001}:8000"
 
   postgres:
     image: pgvector/pgvector:pg16
