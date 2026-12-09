@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Solo para pruebas (no se instalan en la imagen).
+pytest==9.1.1
+# Cliente que usa el TestClient de starlette (misma versión que svc-agente).
+httpx2==2.16.0

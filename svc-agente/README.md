@@ -317,6 +317,16 @@ Para quedarte solo con los eventos de `/chat` en PowerShell: `docker compose log
 
 Pruebas: `tests/test_chat.py` (lo que se registra en cada caso) y `tests/test_agent.py` (la suma de tokens).
 
+## 10. Panel de diagnósticos (modelo de visión)
+
+La web tiene un botón **Diagnósticos**, junto al del chat. Abre un panel para subir o tomar la foto de un fruto. El panel muestra la clase (sano, roña o antracnosis), la confianza y las probabilidades de las tres. Si sale roña o antracnosis, ofrece preguntarle a AgroIA sobre esa enfermedad en el chat.
+
+- `web/diagnosticos.js` manda la foto a `POST /diagnostico` de este servicio.
+- `app/main.py` la reenvía tal cual a **svc-vision** (`VISION_URL`, ver `../svc-vision/README.md`) y devuelve su respuesta. Si svc-vision no responde: 503 `vision_no_disponible`.
+- `docker compose up -d --build` ya levanta svc-vision (puerto `VISION_PORT`, 8001).
+
+Pruebas: `tests/test_diagnostico_proxy.py` (svc-vision simulado con `httpx.MockTransport`).
+
 ## Notas
 
 - El agente **no sustituye** el diagnóstico de un profesional; sus respuestas
