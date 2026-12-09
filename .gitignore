@@ -15,3 +15,7 @@ env
 # Sistema
 .DS_Store
 Thumbs.db
+
+# Modelos de Keras: el .keras original pesa 160 MB (GitHub no acepta mas de 100 MB).
+# Se sube solo su conversion a ONNX (svc-vision/modelos/vision-v1.onnx).
+*.keras

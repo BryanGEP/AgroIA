@@ -290,6 +290,43 @@ Cada llamada al LLM reenvía el prompt y los esquemas de las cuatro herramientas
 - **Fuentes:** se unifican las que son la misma obra escrita distinto (misma autoría y año) y, si el modelo no escribe la línea `FUENTES`, se toman solo los 2 documentos más relevantes de cada búsqueda.
 - **Etiquetas:** `app/agent.py` quita del texto final cualquier etiqueta de fragmento (`[enfermedades/rona.md]`, `【…】`) que el modelo copie por error.
 
+## 9. Logs estructurados
+
+Cada petición a `/chat` escribe **una línea JSON** en la salida estándar (`app/bitacora.py`), con la misma información que devuelve el endpoint más el uso del LLM:
+
+```json
+{"evento": "chat_respuesta", "fecha": "2026-12-08T19:48:46.110Z", "session_id": "...",
+ "pregunta": "¿Qué es la roña?", "response": "...", "fuentes": ["..."],
+ "modelo": "openai/gpt-oss-120b", "proveedor": "groq",
+ "tokens_entrada": 5142, "tokens_salida": 390, "tokens_totales": 5532,
+ "llamadas_llm": 2, "duracion_ms": 22930}
+```
+
+- `tokens_entrada`, `tokens_salida` y `tokens_totales` suman **todas** las llamadas al LLM de la pregunta (`llamadas_llm`). Los de entrada incluyen el prompt del sistema, el historial, la pregunta y los resultados de las herramientas. Salen del `usage_metadata` que reporta el proveedor.
+- `modelo` es el que reporta el proveedor en la respuesta; si no lo reporta, el de `LLM_MODEL`. `proveedor` es `LLM_PROVIDER`.
+- Si el LLM falla, se escribe un evento `chat_error` (con la pregunta, el error, el modelo y el proveedor) y `/chat` responde 503 como antes.
+- El JSON conserva los acentos (`ensure_ascii=False`). La respuesta de `/chat` no cambia.
+
+Para verlos:
+
+```bash
+docker compose logs -f svc-agente
+```
+
+Para quedarte solo con los eventos de `/chat` en PowerShell: `docker compose logs --no-log-prefix svc-agente | Select-String '"evento"'`.
+
+Pruebas: `tests/test_chat.py` (lo que se registra en cada caso) y `tests/test_agent.py` (la suma de tokens).
+
+## 10. Panel de diagnósticos (modelo de visión)
+
+La web tiene un botón **Diagnósticos**, junto al del chat. Abre un panel para subir o tomar la foto de un fruto. El panel muestra la clase (sano, roña o antracnosis), la confianza y las probabilidades de las tres. Si sale roña o antracnosis, ofrece preguntarle a AgroIA sobre esa enfermedad en el chat.
+
+- `web/diagnosticos.js` manda la foto a `POST /diagnostico` de este servicio.
+- `app/main.py` la reenvía tal cual a **svc-vision** (`VISION_URL`, ver `../svc-vision/README.md`) y devuelve su respuesta. Si svc-vision no responde: 503 `vision_no_disponible`.
+- `docker compose up -d --build` ya levanta svc-vision (puerto `VISION_PORT`, 8001).
+
+Pruebas: `tests/test_diagnostico_proxy.py` (svc-vision simulado con `httpx.MockTransport`).
+
 ## Notas
 
 - El agente **no sustituye** el diagnóstico de un profesional; sus respuestas

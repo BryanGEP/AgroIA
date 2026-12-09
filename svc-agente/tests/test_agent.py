@@ -87,3 +87,40 @@ def test_build_llm_tiene_timeout_y_reintentos(monkeypatch):
 
     assert llm.request_timeout == 12.5
     assert llm.max_retries == 3
+
+
+def test_extract_usage_suma_tokens_de_todas_las_llamadas_del_turno():
+    pide_herramienta = AIMessage(
+        content="",
+        tool_calls=[{"name": "buscar_conocimiento", "args": {"consulta": "roña"}, "id": "c1"}],
+        usage_metadata={"input_tokens": 1000, "output_tokens": 30, "total_tokens": 1030},
+        response_metadata={"model_name": "openai/gpt-oss-120b"},
+    )
+    resultado = ToolMessage(content="...", tool_call_id="c1", name="buscar_conocimiento")
+    final = AIMessage(
+        content="La roña es un hongo.",
+        usage_metadata={"input_tokens": 1500, "output_tokens": 120, "total_tokens": 1620},
+        response_metadata={"model_name": "openai/gpt-oss-120b"},
+    )
+
+    uso = agent.extract_usage([pide_herramienta, resultado, final])
+
+    assert uso.modelo == "openai/gpt-oss-120b"
+    assert uso.proveedor == agent.settings.llm_provider
+    assert (uso.tokens_entrada, uso.tokens_salida, uso.tokens_totales) == (2500, 150, 2650)
+    assert uso.llamadas_llm == 2
+
+
+def test_extract_usage_sin_metadatos_usa_el_modelo_configurado():
+    uso = agent.extract_usage([AIMessage(content="Hola")])
+
+    assert uso.modelo == agent.settings.llm_model
+    assert (uso.tokens_entrada, uso.tokens_salida, uso.llamadas_llm) == (0, 0, 1)
+
+
+def test_chat_with_sources_no_cuenta_el_historial_como_llamadas():
+    historial = [{"role": "user", "content": "Hola"}, {"role": "assistant", "content": "Hola, productor."}]
+    with patch("app.agent.get_llm", return_value=fake_model("Respuesta")):
+        reply = agent.chat_with_sources("¿Y ahora?", historial)
+
+    assert reply.uso.llamadas_llm == 1

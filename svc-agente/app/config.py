@@ -39,6 +39,11 @@ class Settings:
     rag_collection: str = os.getenv("RAG_COLLECTION", "conocimiento_aguacate")
     rag_top_k: int = int(os.getenv("RAG_TOP_K", "4"))
 
+    # svc-vision (modelo de vision para el panel de diagnosticos). Desde esta computadora,
+    # en el puerto 8001; dentro de Docker el compose lo cambia a http://svc-vision:8000.
+    vision_url: str = os.getenv("VISION_URL", "http://127.0.0.1:8001")
+    vision_timeout: float = float(os.getenv("VISION_TIMEOUT", "30"))
+
     @property
     def database_url(self) -> str:
         """URL de SQLAlchemy con el driver psycopg 3, la que espera PGVector."""

@@ -1,0 +1,63 @@
+{
+  "modelo_version": "aguacate-vgg16-v1",
+  "archivo": "vision-v1.onnx",
+  "sha256": "117fd4e4cfa45b0751d7674fc7c8e3a4bd6de3add6cbf97fa7f04688b7fe1396",
+  "fecha": "2026-12-04",
+  "clases": [
+    "antracnosis",
+    "sano",
+    "rona"
+  ],
+  "clases_originales": [
+    "Anthracnose",
+    "Healthy",
+    "Scab"
+  ],
+  "entrada": {
+    "nombre": "imagen",
+    "forma": [
+      null,
+      224,
+      224,
+      3
+    ],
+    "layout": "NHWC",
+    "tipo": "float32",
+    "color": "RGB"
+  },
+  "salida": {
+    "nombre": "probabilidades",
+    "forma": [
+      null,
+      3
+    ],
+    "softmax": true
+  },
+  "preprocesamiento": {
+    "redimensionado": "directo a 224x224, sin conservar la proporción ni recortar",
+    "interpolacion": "nearest",
+    "escala": 0.00392156862745098,
+    "media": null,
+    "desviacion": null,
+    "rango": [
+      0.0,
+      1.0
+    ]
+  },
+  "tipo_foto": "frutos",
+  "opset": 17,
+  "cuantizacion": "int8 dinámica (onnxruntime.quantization.quantize_dynamic, pesos QUInt8)",
+  "origen": {
+    "archivo": "modeloV4_aguacate.keras",
+    "sha256": "e4aa79f8fdd43d3d2ab66bff831b76080e0cbac82abf2a80ed3ea87acd994f7f",
+    "keras": "3.13.2",
+    "tensorflow": "2.20.0",
+    "notebook": "Entregable3V4.ipynb"
+  },
+  "conversion": {
+    "tf2onnx": "1.17.0",
+    "onnxruntime": "1.23.2",
+    "diferencia_max_fp32_vs_keras": 5.960464477539062e-07,
+    "fotos_comparadas": 20
+  }
+}

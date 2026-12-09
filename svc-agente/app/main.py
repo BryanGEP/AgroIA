@@ -1,17 +1,27 @@
-"""Microservicio FastAPI que expone el agente AgroIA mediante POST /chat."""
+"""Microservicio FastAPI que expone el agente AgroIA mediante POST /chat.
+
+Tambien reenvia POST /diagnostico a svc-vision (modelo de vision) para el panel de
+diagnosticos de la web.
+"""
+import logging
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+import httpx
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import rag
 from app.agent import AgentError, chat_with_sources
+from app.bitacora import registrar
+from app.config import settings
 from app.sessions import reply_with_session
 
 # Maximo de mensajes de historial que acepta /chat en una peticion.
@@ -71,17 +81,89 @@ def chat_endpoint(req: ChatRequest):
     servidor. Sin `history`, se usa y se actualiza la memoria del `session_id`.
     """
     session_id = req.session_id or str(uuid.uuid4())
+    inicio = time.perf_counter()
     try:
         if req.history is not None:
             reply = chat_with_sources(req.message, [m.model_dump() for m in req.history])
         else:
             reply = reply_with_session(req.message, session_id)
-    except AgentError:
+    except AgentError as exc:
+        registrar(
+            "chat_error",
+            logging.ERROR,
+            session_id=session_id,
+            pregunta=req.message,
+            error=str(exc),
+            modelo=settings.llm_model,
+            proveedor=settings.llm_provider,
+            duracion_ms=_ms_desde(inicio),
+        )
         raise HTTPException(
             status_code=503,
             detail="El servicio de IA no está disponible, intenta más tarde",
         )
-    return ChatResponse(response=reply.answer, session_id=session_id, fuentes=reply.sources)
+    respuesta = ChatResponse(response=reply.answer, session_id=session_id, fuentes=reply.sources)
+    uso = reply.uso
+    registrar(
+        "chat_respuesta",
+        session_id=session_id,
+        pregunta=req.message,
+        response=respuesta.response,
+        fuentes=respuesta.fuentes,
+        modelo=uso.modelo if uso else settings.llm_model,
+        proveedor=uso.proveedor if uso else settings.llm_provider,
+        tokens_entrada=uso.tokens_entrada if uso else None,
+        tokens_salida=uso.tokens_salida if uso else None,
+        tokens_totales=uso.tokens_totales if uso else None,
+        llamadas_llm=uso.llamadas_llm if uso else None,
+        duracion_ms=_ms_desde(inicio),
+    )
+    return respuesta
+
+
+def _ms_desde(inicio: float) -> int:
+    """Milisegundos transcurridos desde `inicio` (time.perf_counter)."""
+    return round((time.perf_counter() - inicio) * 1000)
+
+
+# Tope del cuerpo que se reenvia a svc-vision: la foto (5 MB) mas el sobre multipart.
+MAX_CUERPO_DIAGNOSTICO = 5 * 1024 * 1024 + 64 * 1024
+
+
+@app.post("/diagnostico")
+async def diagnostico_endpoint(request: Request):
+    """Reenvia la foto (multipart, campo `imagen`) a svc-vision y devuelve su respuesta.
+
+    Asi el navegador solo habla con este servicio (mismo origen, sin CORS). svc-vision
+    valida la imagen y responde clase, confianza y probabilidades; sus errores (400, 503)
+    pasan tal cual. Si svc-vision no responde, 503 `vision_no_disponible`.
+    """
+    cuerpo = await request.body()
+    if len(cuerpo) > MAX_CUERPO_DIAGNOSTICO:
+        return JSONResponse(
+            {"error": "imagen_invalida", "detalle": "La imagen no puede pesar más de 5 MB."},
+            status_code=400,
+        )
+    try:
+        async with httpx.AsyncClient(timeout=settings.vision_timeout) as cliente:
+            respuesta = await cliente.post(
+                settings.vision_url.rstrip("/") + "/diagnostico",
+                content=cuerpo,
+                headers={"Content-Type": request.headers.get("content-type", "")},
+            )
+        datos = respuesta.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        registrar(
+            "diagnostico_proxy_error", logging.ERROR, error=type(exc).__name__, vision_url=settings.vision_url
+        )
+        return JSONResponse(
+            {
+                "error": "vision_no_disponible",
+                "detalle": "El servicio de diagnóstico no está disponible, intenta más tarde.",
+            },
+            status_code=503,
+        )
+    return JSONResponse(datos, status_code=respuesta.status_code)
 
 
 # Monta el front web (index.html, styles.css, app.js) en la raiz.
