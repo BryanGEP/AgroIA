@@ -169,7 +169,38 @@ function formatTime(time) {
   catch { return ""; }
 }
 
-function buildMessage(role, text, { isError = false, animate = false, time = null } = {}) {
+/* Fuentes de la respuesta (referencias de la base de conocimiento) */
+// Se construyen con textContent: las fuentes vienen del servidor y no se
+// interpretan como HTML. Las URL se convierten en enlaces seguros.
+function buildSources(fuentes) {
+  const box = document.createElement("details");
+  box.className = "msg-sources";
+  const summary = document.createElement("summary");
+  summary.textContent = fuentes.length === 1 ? "Fuente (1)" : "Fuentes (" + fuentes.length + ")";
+  box.appendChild(summary);
+  const list = document.createElement("ol");
+  for (const f of fuentes) {
+    const li = document.createElement("li");
+    const parts = String(f).split(/(https?:\/\/[^\s]+)/);
+    for (const part of parts) {
+      if (/^https?:\/\//.test(part)) {
+        const a = document.createElement("a");
+        a.href = part;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = part;
+        li.appendChild(a);
+      } else if (part) {
+        li.appendChild(document.createTextNode(part));
+      }
+    }
+    list.appendChild(li);
+  }
+  box.appendChild(list);
+  return box;
+}
+
+function buildMessage(role, text, { isError = false, animate = false, time = null, fuentes = [] } = {}) {
   const msg = document.createElement("div");
   msg.className = "msg " + (role === "user" ? "user" : "bot") + (isError ? " error" : "");
   if (role === "bot") {
@@ -192,6 +223,10 @@ function buildMessage(role, text, { isError = false, animate = false, time = nul
   }
   bubbleWrap.appendChild(bubble);
 
+  if (role === "bot" && !isError && Array.isArray(fuentes) && fuentes.length) {
+    bubbleWrap.appendChild(buildSources(fuentes));
+  }
+
   if (role === "bot" && !isError) {
     const meta = document.createElement("div");
     meta.className = "msg-meta";
@@ -209,15 +244,21 @@ function buildMessage(role, text, { isError = false, animate = false, time = nul
   return msg;
 }
 
-function addMessage(role, rawText, { isError = false, animate = false } = {}) {
+function addMessage(role, rawText, { isError = false, animate = false, fuentes = [] } = {}) {
   const welcome = document.getElementById("welcome");
   if (welcome) welcome.remove();
 
   const text = (role === "bot" && !isError) ? stripWrappingCodeFence(rawText) : rawText;
   const time = (role === "bot" && !isError) ? Date.now() : null;
-  chatWindow.appendChild(buildMessage(role, text, { isError, animate, time }));
+  const srcs = (role === "bot" && !isError && Array.isArray(fuentes)) ? fuentes : [];
+  chatWindow.appendChild(buildMessage(role, text, { isError, animate, time, fuentes: srcs }));
   scrollToBottom();
-  if (!isError) { history.push({ role, text, time }); saveHistory(); }
+  if (!isError) {
+    const entry = { role, text, time };
+    if (srcs.length) entry.fuentes = srcs;
+    history.push(entry);
+    saveHistory();
+  }
 }
 
 function showTyping() {
@@ -301,7 +342,7 @@ async function sendMessage(text) {
     const data = await res.json();
     if (data.session_id) { sessionId = data.session_id; safeSet("agroia_session", sessionId); }
     playNotificationSound();
-    addMessage("bot", data.response || "(sin respuesta)", { animate: true });
+    addMessage("bot", data.response || "(sin respuesta)", { animate: true, fuentes: data.fuentes || [] });
   } catch (err) {
     hideTyping();
     addMessage("bot", "No pude conectar con el servidor. Verifica que el servicio esté encendido. 🌱", { isError: true });
@@ -336,7 +377,7 @@ function restore() {
   if (history.length) {
     const welcome = document.getElementById("welcome");
     if (welcome) welcome.remove();
-    for (const m of history) chatWindow.appendChild(buildMessage(m.role, m.text, { time: m.time || null }));
+    for (const m of history) chatWindow.appendChild(buildMessage(m.role, m.text, { time: m.time || null, fuentes: m.fuentes || [] }));
     scrollToBottom();
   }
 }
