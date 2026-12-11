@@ -2,11 +2,14 @@
 
 1. Geocodificacion de Open-Meteo: el municipio, en Mexico, prefiriendo Michoacan (o el
    estado que se de despues de una coma: "Zapopan, Jalisco").
-2. Pronostico: por dia (temperatura, lluvia y viento) y por hora para las proximas 6 h.
+2. Pronostico: por dia (temperatura, lluvia y viento) y por hora para la ventana que se
+   evalua: con dia="hoy", las proximas 6 h; con dia="manana", las horas de luz de manana
+   (7 a 18 h, hora de Mexico).
 
-Criterios para fumigar en las proximas 6 h (todos deben cumplirse):
-- sin lluvia: probabilidad de lluvia menor a 30 % y menos de 0.1 mm previstos (la lluvia
-  lava el producto antes de que actue);
+Criterios para fumigar en esa ventana (todos deben cumplirse; la respuesta dice cuales se
+cumplen y cuales no):
+- probabilidad de lluvia menor a 30 % y menos de 0.5 mm acumulados (la lluvia lava el
+  producto antes de que actue; una llovizna menor no lo descarta);
 - viento menor a 10 km/h (con mas viento la aspersion deriva a otros lados);
 - temperatura menor a 30 grados (con calor la gota se evapora y aumenta el riesgo de
   quemar el follaje).
@@ -22,14 +25,16 @@ from app.config import settings
 GEOCODIFICACION = "https://geocoding-api.open-meteo.com/v1/search"
 PRONOSTICO = "https://api.open-meteo.com/v1/forecast"
 ESTADO_POR_OMISION = "Michoacan"
-HORAS_FUMIGAR = 6
+HORAS_FUMIGAR = 6  # dia="hoy": las proximas 6 h
+HORAS_DE_LUZ = range(7, 19)  # dia="manana": de 7 a 18 h, hora de Mexico
+DIAS = ("hoy", "manana")
 LLUVIA_PROB_MAX = 30  # %
-LLUVIA_MM_MAX = 0.1
+LLUVIA_MM_MAX = 0.5  # mm acumulados en la ventana
 VIENTO_MAX = 10  # km/h
 TEMPERATURA_MAX = 30  # grados C
 CRITERIOS = (
-    f"Criterios para fumigar en las proximas {HORAS_FUMIGAR} h: probabilidad de lluvia menor a "
-    f"{LLUVIA_PROB_MAX} % y sin lluvia prevista (lava el producto), viento menor a {VIENTO_MAX} "
+    f"Criterios para fumigar: probabilidad de lluvia menor a {LLUVIA_PROB_MAX} % y menos de "
+    f"{LLUVIA_MM_MAX} mm de lluvia (la lluvia lava el producto), viento menor a {VIENTO_MAX} "
     f"km/h (la aspersion deriva) y temperatura menor a {TEMPERATURA_MAX} grados (la gota se "
     "evapora). Son criterios generales: la etiqueta del producto manda."
 )
@@ -68,34 +73,83 @@ async def _get_json(cliente: httpx.AsyncClient, url: str, params: dict) -> dict:
         raise ClimaError(NO_DISPONIBLE) from exc
 
 
-def _veredicto(horas: dict) -> tuple[bool, list[str]]:
-    prob = max(horas.get("precipitation_probability") or [0])
-    lluvia = sum(horas.get("precipitation") or [0])
+def _ventana(horas: dict, dia: str, manana: str | None) -> tuple[dict, str]:
+    """Las horas que se evaluan y como se describen: hoy, las proximas 6 h (Open-Meteo ya
+    las da desde la hora actual con forecast_hours); manana, de 7 a 18 h."""
+    if dia == "hoy":
+        tiempos = horas.get("time") or []
+        desde = tiempos[0][-5:] if tiempos else ""
+        return (
+            horas,
+            f"hoy, proximas {HORAS_FUMIGAR} h (desde las {desde}, hora de Mexico)",
+        )
+    indices = [
+        i
+        for i, momento in enumerate(horas.get("time") or [])
+        if manana and momento.startswith(manana) and int(momento[11:13]) in HORAS_DE_LUZ
+    ]
+    seleccion = {
+        clave: [valores[i] for i in indices]
+        for clave, valores in horas.items()
+        if isinstance(valores, list)
+    }
+    return seleccion, f"manana {manana}, de 7 a 18 h (hora de Mexico)"
+
+
+def _criterios(horas: dict) -> list[tuple[str, bool]]:
+    """Cada criterio con el valor que se vio en la ventana y si se cumple."""
+    prob = max((p or 0) for p in horas.get("precipitation_probability") or [0])
+    lluvia = sum((mm or 0) for mm in horas.get("precipitation") or [0])
     viento = max(horas.get("wind_speed_10m") or [0])
     temp = max(horas.get("temperature_2m") or [0])
-    motivos = []
-    if prob >= LLUVIA_PROB_MAX or lluvia >= LLUVIA_MM_MAX:
-        motivos.append(f"lluvia prevista (hasta {prob:.0f} %, {lluvia:.1f} mm)")
-    if viento >= VIENTO_MAX:
-        motivos.append(f"viento de hasta {viento:.0f} km/h")
-    if temp >= TEMPERATURA_MAX:
-        motivos.append(f"temperatura de hasta {temp:.0f} grados")
-    resumen = (
-        f"proximas {HORAS_FUMIGAR} h: lluvia hasta {prob:.0f} % ({lluvia:.1f} mm), viento "
-        f"hasta {viento:.0f} km/h, temperatura hasta {temp:.0f} grados"
-    )
-    return not motivos, [resumen, *motivos]
+    return [
+        (
+            f"probabilidad de lluvia de hasta {prob:.0f} % (debe ser menor a {LLUVIA_PROB_MAX} %)",
+            prob < LLUVIA_PROB_MAX,
+        ),
+        (
+            f"lluvia acumulada de {lluvia:.1f} mm (debe ser menor a {LLUVIA_MM_MAX} mm)",
+            lluvia < LLUVIA_MM_MAX,
+        ),
+        (
+            f"viento de hasta {viento:.0f} km/h (debe ser menor a {VIENTO_MAX} km/h)",
+            viento < VIENTO_MAX,
+        ),
+        (
+            f"temperatura de hasta {temp:.0f} grados (debe ser menor a {TEMPERATURA_MAX})",
+            temp < TEMPERATURA_MAX,
+        ),
+    ]
 
 
 async def pronostico(
-    municipio: str, dias: int = 3, cliente: httpx.AsyncClient | None = None
+    municipio: str,
+    dias: int = 3,
+    cliente: httpx.AsyncClient | None = None,
+    dia: str = "hoy",
 ) -> tuple[str, dict]:
-    """(texto para el modelo, datos). Lanza ClimaError con un mensaje claro si falla."""
+    """(texto para el modelo, datos). Lanza ClimaError con un mensaje claro si falla.
+
+    dia: "hoy" (proximas 6 h) o "manana" (de 7 a 18 h de manana) para decidir si fumigar.
+    """
+    dia = dia.strip().lower().replace("ñ", "n")
+    if dia not in DIAS:
+        raise ClimaError("ERROR: dia debe ser 'hoy' o 'manana'.")
     nombre, _, estado = municipio.partition(",")
     nombre, estado = nombre.strip(), estado.strip() or ESTADO_POR_OMISION
     if not nombre:
         raise ClimaError("ERROR: falta el municipio.")
-    dias = min(max(int(dias), 1), 7)
+    dias = min(max(int(dias), 2 if dia == "manana" else 1), 7)
+    parametros = {
+        "timezone": "America/Mexico_City",
+        "forecast_days": dias,
+        "wind_speed_unit": "kmh",
+        "hourly": "temperature_2m,precipitation_probability,precipitation,wind_speed_10m",
+        "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,"
+        "precipitation_probability_max,wind_speed_10m_max",
+    }
+    if dia == "hoy":
+        parametros["forecast_hours"] = HORAS_FUMIGAR
     propio = cliente is None
     cliente = cliente or httpx.AsyncClient(timeout=settings.http_timeout_externo)
     try:
@@ -113,38 +167,54 @@ async def pronostico(
         lugar = _elegir_lugar(geo.get("results") or [], estado)
         if lugar is None:
             raise ClimaError(f"ERROR: no encontre el municipio '{nombre}' en Mexico.")
-        datos = await _get_json(cliente, PRONOSTICO, {
-            "latitude": lugar["latitude"], "longitude": lugar["longitude"],
-            "timezone": "America/Mexico_City", "forecast_days": dias,
-            "forecast_hours": HORAS_FUMIGAR, "wind_speed_unit": "kmh",
-            "hourly": "temperature_2m,precipitation_probability,precipitation,wind_speed_10m",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,"
-                     "precipitation_probability_max,wind_speed_10m_max",
-        })  # fmt: skip
+        datos = await _get_json(
+            cliente,
+            PRONOSTICO,
+            {
+                "latitude": lugar["latitude"],
+                "longitude": lugar["longitude"],
+                **parametros,
+            },
+        )
     finally:
         if propio:
             await cliente.aclose()
 
     lugar_texto = ", ".join(p for p in (lugar.get("name"), lugar.get("admin1")) if p)
-    conviene, detalle = _veredicto(datos.get("hourly") or {})
-    lineas = [f"Pronostico para {lugar_texto} (Open-Meteo):"]
-    dia = datos.get("daily") or {}
-    for i, fecha in enumerate(dia.get("time") or []):
-        lineas.append(
-            f"- {fecha}: {dia['temperature_2m_min'][i]:.0f} a {dia['temperature_2m_max'][i]:.0f} "
-            f"grados, lluvia {dia['precipitation_sum'][i]:.1f} mm (probabilidad "
-            f"{dia['precipitation_probability_max'][i] or 0:.0f} %), viento hasta "
-            f"{dia['wind_speed_10m_max'][i]:.0f} km/h"
+    diario = datos.get("daily") or {}
+    fechas = diario.get("time") or []
+    manana = fechas[1] if len(fechas) > 1 else None
+    horas, ventana = _ventana(datos.get("hourly") or {}, dia, manana)
+    if not horas.get("time"):
+        raise ClimaError(
+            f"ERROR: Open-Meteo no dio el pronostico por hora para {ventana}."
         )
-    veredicto = (
-        "SI es buen momento para fumigar"
-        if conviene
-        else "NO es buen momento para fumigar"
-    )
-    lineas.append(f"Fumigar ahora: {veredicto} ({'; '.join(detalle)}).")
+    criterios = _criterios(horas)
+    conviene = all(ok for _, ok in criterios)
+
+    lineas = [f"Pronostico para {lugar_texto} (Open-Meteo):"]
+    for i, fecha in enumerate(fechas):
+        lineas.append(
+            f"- {fecha}: {diario['temperature_2m_min'][i]:.0f} a "
+            f"{diario['temperature_2m_max'][i]:.0f} grados, lluvia "
+            f"{diario['precipitation_sum'][i]:.1f} mm (probabilidad "
+            f"{diario['precipitation_probability_max'][i] or 0:.0f} %), viento hasta "
+            f"{diario['wind_speed_10m_max'][i]:.0f} km/h"
+        )
+    veredicto = "SI es buen momento" if conviene else "NO es buen momento"
+    lineas.append(f"Ventana evaluada: {ventana}. Para fumigar: {veredicto}.")
+    no_cumple = [texto for texto, ok in criterios if not ok]
+    cumple = [texto for texto, ok in criterios if ok]
+    if no_cumple:
+        lineas.append("No se cumple: " + "; ".join(no_cumple) + ".")
+    if cumple:
+        lineas.append("Si se cumple: " + "; ".join(cumple) + ".")
     lineas.append(CRITERIOS)
     return "\n".join(lineas), {
         "lugar": lugar_texto,
+        "dia": dia,
+        "ventana": ventana,
         "conviene_fumigar": conviene,
+        "criterios": [{"criterio": texto, "cumple": ok} for texto, ok in criterios],
         "pronostico": datos,
     }

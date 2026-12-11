@@ -165,11 +165,17 @@ async def clima_huerta(
     dias: Annotated[
         int, Field(ge=1, le=7, description="Dias de pronostico (1 a 7).")
     ] = 3,
+    dia: Annotated[
+        Literal["hoy", "manana"],
+        Field(
+            description="Cuando quiere fumigar: hoy (proximas 6 h) o manana (de 7 a 18 h)."
+        ),
+    ] = "hoy",
 ) -> CallToolResult:
-    """Pronostico de lluvia, viento y temperatura del municipio (Open-Meteo) y si es buen momento para fumigar en las proximas 6 horas, con los criterios usados."""
+    """Pronostico de lluvia, viento y temperatura del municipio (Open-Meteo) y si es buen momento para fumigar hoy (proximas 6 h) o manana (de 7 a 18 h). Dice que ventana evaluo y que criterios se cumplen y cuales no."""
     inicio = time.perf_counter()
     try:
-        texto, datos = await clima.pronostico(municipio, dias)
+        texto, datos = await clima.pronostico(municipio, dias, dia=dia)
     except clima.ClimaError as exc:
         _registrar("clima_huerta", inicio, ok=False)
         return _resultado(str(exc), error=True)
@@ -204,16 +210,23 @@ async def calcular_dosis(
     return _resultado(texto, datos)
 
 
+CATEGORIAS = "fertilizantes, fungicidas, herramientas, proteccion, riego"
+
+
 async def buscar_productos(
     consulta: Annotated[
-        str,
-        Field(description="Que producto busca (nombre o tipo, por ejemplo 'cobre')."),
-    ],
+        str | None,
+        Field(
+            description="Solo para buscar un producto por nombre o ingrediente (por ejemplo "
+            "'cobre'). Vacia para listar una categoria completa."
+        ),
+    ] = None,
     categoria: Annotated[
-        str | None, Field(description="Slug de la categoria, por ejemplo 'fungicidas'.")
+        str | None,
+        Field(description=f"Slug de la categoria: {CATEGORIAS}."),
     ] = None,
 ) -> CallToolResult:
-    """Busca productos en el catalogo de la tienda AgroIA-Web (nombre, precio y si hay existencias). Solo si el productor pregunta por productos de la tienda."""
+    """Busca productos en el catalogo de la tienda AgroIA-Web (nombre, precio y si hay existencias), hasta 10. Para listar una categoria completa (por ejemplo, que fungicidas tienen) usa categoria con su slug (fertilizantes, fungicidas, herramientas, proteccion, riego) y la consulta vacia; consulta es solo para buscar un producto por nombre o ingrediente. Solo si el productor pregunta por productos de la tienda."""
     inicio = time.perf_counter()
     try:
         texto, datos = await catalogo.buscar(consulta, categoria)
