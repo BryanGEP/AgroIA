@@ -1,4 +1,6 @@
 """Tests de la ingesta: lectura, fragmentado, metadatos e idempotencia (sin Postgres)."""
+import itertools
+
 import pytest
 from langchain_core.vectorstores import InMemoryVectorStore
 
@@ -101,7 +103,7 @@ def test_seccion_larga_se_divide_con_solapamiento(tmp_path):
     assert len(chunks) > 3
     assert all(contar_palabras(c.page_content) <= 60 for c in chunks)
     assert all(c.page_content.startswith("Documento de prueba > Larga\n") for c in chunks)
-    for anterior, siguiente in zip(chunks, chunks[1:]):
+    for anterior, siguiente in itertools.pairwise(chunks):
         cola = anterior.page_content.split()[-3:]
         assert " ".join(cola) in siguiente.page_content  # comparten texto
 

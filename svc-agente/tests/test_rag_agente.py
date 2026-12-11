@@ -20,7 +20,11 @@ from ingesta.cargar import indexar
 from ingesta.documentos import cargar_documentos
 from ingesta.fragmentos import fragmentar
 from tests.fakes import fake_model, tool_call
-from tests.fakes_rag import EmbeddingsPalabrasClave, InMemoryConRelevancia, contar_palabras
+from tests.fakes_rag import (
+    EmbeddingsPalabrasClave,
+    InMemoryConRelevancia,
+    contar_palabras,
+)
 
 client = TestClient(app)
 

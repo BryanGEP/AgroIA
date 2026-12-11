@@ -7,7 +7,11 @@ from app.rag import EmbeddingsE5, Fragmento, buscar_conocimiento
 from ingesta.cargar import indexar
 from ingesta.documentos import cargar_documentos
 from ingesta.fragmentos import fragmentar
-from tests.fakes_rag import EmbeddingsPalabrasClave, InMemoryConRelevancia, contar_palabras
+from tests.fakes_rag import (
+    EmbeddingsPalabrasClave,
+    InMemoryConRelevancia,
+    contar_palabras,
+)
 
 
 @pytest.fixture(scope="module")

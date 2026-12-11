@@ -49,7 +49,7 @@ def buscar_conocimiento(consulta: str) -> tuple[str, list[dict]]:
     """
     try:
         fragmentos = rag.buscar_conocimiento(consulta)
-    except Exception as exc:  # pgvector caido, modelo de embeddings sin cargar, etc.
+    except Exception as exc:  # noqa: BLE001 - pgvector caido, modelo de embeddings sin cargar, etc.
         logger.error("No se pudo consultar la base de conocimiento: %s", type(exc).__name__)
         return BASE_NO_DISPONIBLE, []
     if not fragmentos:

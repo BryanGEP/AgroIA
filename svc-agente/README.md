@@ -11,8 +11,12 @@ svc-agente/
 │   ├── __init__.py
 │   ├── agent.py       # Núcleo del agente (create_agent con herramientas, fuentes)
 │   ├── bayes.py       # Razonamiento probabilístico (Teorema de Bayes) sobre síntomas
+│   ├── catalogo.py    # Búsqueda en el catálogo de AgroIA-Web (herramienta MCP)
+│   ├── clima.py       # Pronóstico con Open-Meteo y si conviene fumigar (herramienta MCP)
 │   ├── config.py      # Configuración (lee .env)
-│   ├── main.py        # API FastAPI: /health y POST /chat
+│   ├── dosis.py       # Cálculo de dosis: solo aritmética (herramienta MCP)
+│   ├── main.py        # API FastAPI: /health, POST /chat y el servidor MCP en /mcp/
+│   ├── mcp_servidor.py # Servidor MCP de AgroIA: las 7 herramientas
 │   ├── memory.py      # Memoria conversacional por sesión
 │   ├── prompt.py      # Prompt del sistema (rol y límites)
 │   ├── rag.py         # Recuperación del RAG: embeddings e5, pgvector, buscar_conocimiento
@@ -292,11 +296,12 @@ Cada llamada al LLM reenvía el prompt y los esquemas de las cuatro herramientas
 
 ## 9. Logs estructurados
 
-Cada petición a `/chat` escribe **una línea JSON** en la salida estándar (`app/bitacora.py`), con la misma información que devuelve el endpoint más el uso del LLM:
+Cada petición a `/chat` escribe **una línea JSON** en la salida estándar (`app/bitacora.py`). **Nunca** guarda el texto de la pregunta ni de la respuesta (pueden traer datos personales): solo la sesión anónima, las longitudes, las herramientas usadas, cuántos documentos citó, el uso del LLM y la duración:
 
 ```json
 {"evento": "chat_respuesta", "fecha": "2026-12-08T19:48:46.110Z", "session_id": "...",
- "pregunta": "¿Qué es la roña?", "response": "...", "fuentes": ["..."],
+ "largo_pregunta": 16, "largo_respuesta": 640,
+ "herramientas": ["Herramienta: sistema de reglas (diagnóstico por síntomas)"], "documentos_citados": 2,
  "modelo": "openai/gpt-oss-120b", "proveedor": "groq",
  "tokens_entrada": 5142, "tokens_salida": 390, "tokens_totales": 5532,
  "llamadas_llm": 2, "duracion_ms": 22930}
@@ -304,7 +309,7 @@ Cada petición a `/chat` escribe **una línea JSON** en la salida estándar (`ap
 
 - `tokens_entrada`, `tokens_salida` y `tokens_totales` suman **todas** las llamadas al LLM de la pregunta (`llamadas_llm`). Los de entrada incluyen el prompt del sistema, el historial, la pregunta y los resultados de las herramientas. Salen del `usage_metadata` que reporta el proveedor.
 - `modelo` es el que reporta el proveedor en la respuesta; si no lo reporta, el de `LLM_MODEL`. `proveedor` es `LLM_PROVIDER`.
-- Si el LLM falla, se escribe un evento `chat_error` (con la pregunta, el error, el modelo y el proveedor) y `/chat` responde 503 como antes.
+- Si el LLM falla, se escribe un evento `chat_error` (con la longitud de la pregunta, el error, el modelo y el proveedor) y `/chat` responde 503 como antes.
 - El JSON conserva los acentos (`ensure_ascii=False`). La respuesta de `/chat` no cambia.
 
 Para verlos:
@@ -326,6 +331,48 @@ La web tiene un botón **Diagnósticos**, junto al del chat. Abre un panel para 
 - `docker compose up -d --build` ya levanta svc-vision (puerto `VISION_PORT`, 8001).
 
 Pruebas: `tests/test_diagnostico_proxy.py` (svc-vision simulado con `httpx.MockTransport`).
+
+## 11. Herramientas por MCP (Model Context Protocol)
+
+El agente toma sus herramientas de un **servidor MCP** (`app/mcp_servidor.py`, con el SDK oficial `mcp`) en lugar de importarlas directo. Todas son de **solo lectura**: ninguna crea, cambia ni borra nada.
+
+| Herramienta | Qué hace | En las fuentes de `/chat` |
+|---|---|---|
+| `buscar_conocimiento` | RAG sobre la base de conocimiento | los documentos usados |
+| `diagnosticar_sintomas` | Reglas (SBR) para un síntoma claro | Herramienta: sistema de reglas (diagnóstico por síntomas) |
+| `evaluar_huerto` | Reglas para pH, suelo, encharcamiento… | Herramienta: sistema de reglas (evaluación del huerto) |
+| `estimar_probabilidades_sintomas` | Teorema de Bayes con varios síntomas | Herramienta: probabilidades (Teorema de Bayes) |
+| `clima_huerta(municipio, dias=3)` | Pronóstico de Open-Meteo (gratis, sin llave) y si conviene fumigar | Herramienta: clima (Open-Meteo) |
+| `calcular_dosis(dosis_por_hectarea, unidad, hectareas, litros_agua_por_hectarea)` | Total de producto y de agua. Solo multiplica: la dosis la da el productor o la etiqueta | Herramienta: cálculo de dosis |
+| `buscar_productos(consulta, categoria)` | Catálogo de AgroIA-Web (`GET {URL_CATALOGO_AGROIA}/api/tienda/productos/?q=…&categoria=…`, sin token). Sin `URL_CATALOGO_AGROIA` no se registra | Herramienta: catálogo de AgroIA-Web |
+
+**Cómo se conecta.** El servidor está montado en `/mcp/` de la misma app de FastAPI (Streamable HTTP, sin estado): mismo proceso y mismos modelos ya cargados, sin otro puerto ni otro proceso. El agente se conecta como cliente con `langchain-mcp-adapters` (`MCP_URL`, por defecto `http://127.0.0.1:8000/mcp/`). Si el servidor no responde en `MCP_TIMEOUT_CARGA` segundos, el agente usa las herramientas locales de `app/tools.py`, lo registra (`mcp_no_disponible`) y lo vuelve a intentar al minuto. Con `MCP_URL` vacío usa siempre las locales.
+
+- **Criterio para fumigar** (próximas 6 h): probabilidad de lluvia menor a 30 % y sin lluvia prevista, viento menor a 10 km/h y temperatura menor a 30 °C. La herramienta explica el motivo cuando no conviene; la etiqueta del producto manda.
+- **Límites:** máximo 3 llamadas a herramientas por pregunta (`ToolCallLimitMiddleware`, para cuidar la cuota de Groq); 10 s de espera a Open-Meteo y al catálogo (`HTTP_TIMEOUT_EXTERNO`), con un mensaje claro si no responden.
+- **Logs:** el servidor registra solo el nombre de la herramienta, si salió bien y cuánto tardó (`herramienta_mcp`): nunca el municipio, la consulta ni la pregunta.
+- **Concurrencia:** `/chat` es síncrono y corre en el pool de hilos de FastAPI; `/mcp/` corre en el event loop. Las herramientas bloqueantes (RAG, reglas) corren en un pool de hilos propio del servidor MCP, así que con un solo worker de uvicorn no se bloquean entre sí.
+
+### Conectar el servidor a Claude Desktop (demo)
+
+Claude Desktop lo lanza por stdio con el venv de este servicio. En `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\claude_desktop_config.json`; macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "agroia": {
+      "command": "C:\\ruta\\a\\AgroIA\\svc-agente\\venv\\Scripts\\python.exe",
+      "args": ["-m", "app.mcp_servidor"],
+      "cwd": "C:\\ruta\\a\\AgroIA\\svc-agente",
+      "env": { "URL_CATALOGO_AGROIA": "https://tu-gateway-de-agroia-web" }
+    }
+  }
+}
+```
+
+En macOS o Linux, `command` es `.../svc-agente/venv/bin/python`. Lee el mismo `.env` (por ejemplo, los datos de pgvector para `buscar_conocimiento`; sin la base, esa herramienta responde que no está disponible y las demás funcionan). Reinicia Claude Desktop y las herramientas de AgroIA aparecen en el chat.
+
+Pruebas: `tests/test_mcp.py` (herramientas nuevas con Open-Meteo y el catálogo simulados, las 7 herramientas del servidor, o 6 sin catálogo, la carga por MCP con su respaldo local, las fuentes y el tope de 3 llamadas).
 
 ## Notas
 
