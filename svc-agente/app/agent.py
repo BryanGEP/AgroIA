@@ -8,19 +8,25 @@ El flujo esta separado en piezas:
     build_messages -> invoke_model -> extract_answer (+ extract_sources)
 
 invoke_model usa create_agent de LangChain: el modelo decide si llama a las
-herramientas de TOOLS (la busqueda en la base de conocimiento del RAG y las dos del
-sistema basado en reglas) y se
-devuelve la conversacion completa, con los mensajes intermedios de las herramientas.
-extract_answer toma la respuesta final y extract_sources junta las fuentes de los
-fragmentos que recupero la herramienta.
+herramientas y se devuelve la conversacion completa, con los mensajes intermedios de las
+herramientas. extract_answer toma la respuesta final y extract_sources junta las fuentes
+de los fragmentos que recupero la busqueda y las herramientas que se usaron.
+
+Herramientas por MCP: el agente es CLIENTE del servidor MCP de AgroIA
+(app/mcp_servidor.py, montado en /mcp/ de esta app) y le pide la lista de herramientas.
+Si el servidor no responde, usa las herramientas locales (TOOLS) y lo vuelve a intentar
+pasado un rato; el arranque nunca depende de MCP.
 """
+import asyncio
 import logging
 import re
+import time
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -30,6 +36,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_groq import ChatGroq
+from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from app.config import settings
 from app.prompt import SYSTEM_PROMPT
@@ -46,9 +53,31 @@ logger = logging.getLogger(__name__)
 # Bayes (cuantifica la incertidumbre). Siguiente: en la Entrega 3, el modelo de vision.
 TOOLS = [buscar_conocimiento, diagnosticar_sintomas, evaluar_huerto, estimar_probabilidades_sintomas]
 
-# Tope de pasos del agente (cada busqueda son 2: la llamada a la herramienta y su
-# resultado). Evita que el modelo se quede buscando en bucle.
-MAX_AGENT_STEPS = 10
+# Tope de pasos del grafo del agente: red de seguridad contra bucles. El limite real lo
+# pone MAX_LLAMADAS_HERRAMIENTAS; cada ronda son 3 pasos (modelo, el middleware que
+# cuenta las llamadas y las herramientas), asi que 3 rondas y la respuesta caben holgadas.
+MAX_AGENT_STEPS = 25
+
+# Maximo de llamadas a herramientas por pregunta, para cuidar la cuota de Groq. Las que
+# pasen del tope no se ejecutan: el modelo recibe un aviso y responde con lo que tiene.
+MAX_LLAMADAS_HERRAMIENTAS = 3
+
+# Etiqueta de cada herramienta en la lista de fuentes de /chat. buscar_conocimiento no
+# lleva: aporta las referencias de los documentos que uso.
+ETIQUETAS = {
+    "diagnosticar_sintomas": "Herramienta: sistema de reglas (diagnóstico por síntomas)",
+    "evaluar_huerto": "Herramienta: sistema de reglas (evaluación del huerto)",
+    "estimar_probabilidades_sintomas": "Herramienta: probabilidades (Teorema de Bayes)",
+    "clima_huerta": "Herramienta: clima (Open-Meteo)",
+    "calcular_dosis": "Herramienta: cálculo de dosis",
+    "buscar_productos": "Herramienta: catálogo de AgroIA-Web",
+}
+
+# Si el servidor MCP no responde, se usan las herramientas locales y se vuelve a intentar
+# pasado este tiempo (no en cada pregunta, para no sumar la espera a cada respuesta).
+REINTENTAR_MCP_SEGUNDOS = 60
+_herramientas_mcp: list | None = None
+_reintentar_mcp_desde = 0.0
 
 # Formato del historial: [{"role": "user" | "assistant", "content": "..."}]
 History = Sequence[dict]
@@ -121,10 +150,52 @@ def build_messages(message: str, history: History | None = None) -> list[BaseMes
     return messages
 
 
-def build_agent():
-    """Agente con herramientas. El prompt del sistema ya viene como primer mensaje
-    (build_messages), por eso no se pasa system_prompt aqui."""
-    return create_agent(model=get_llm(), tools=TOOLS)
+async def _cargar_herramientas_mcp() -> list:
+    cliente = MultiServerMCPClient({
+        "agroia": {"transport": "streamable_http", "url": settings.mcp_url,
+                   "timeout": settings.mcp_timeout},
+    })  # fmt: skip
+    return await asyncio.wait_for(cliente.get_tools(), timeout=settings.mcp_timeout_carga)
+
+
+def obtener_herramientas() -> list:
+    """Herramientas del servidor MCP; las locales (TOOLS) si no hay MCP_URL o no responde.
+
+    Se piden una vez y se guardan. Si fallan, se registra solo el tipo de error y se
+    vuelve a intentar pasados REINTENTAR_MCP_SEGUNDOS.
+    """
+    global _herramientas_mcp, _reintentar_mcp_desde
+    if not settings.mcp_url:
+        return TOOLS
+    if _herramientas_mcp is not None:
+        return _herramientas_mcp
+    if time.monotonic() < _reintentar_mcp_desde:
+        return TOOLS
+    try:
+        _herramientas_mcp = asyncio.run(_cargar_herramientas_mcp())
+    except Exception as exc:  # noqa: BLE001 - cualquier fallo de MCP: herramientas locales
+        _reintentar_mcp_desde = time.monotonic() + REINTENTAR_MCP_SEGUNDOS
+        logger.warning("mcp_no_disponible: %s; se usan las herramientas locales", type(exc).__name__)
+        return TOOLS
+    logger.info("herramientas_mcp_cargadas: %s", ", ".join(t.name for t in _herramientas_mcp))
+    return _herramientas_mcp
+
+
+def olvidar_herramientas_mcp() -> None:
+    """Vuelve a pedir la lista al servidor MCP en la siguiente pregunta (pruebas)."""
+    global _herramientas_mcp, _reintentar_mcp_desde
+    _herramientas_mcp, _reintentar_mcp_desde = None, 0.0
+
+
+def build_agent(tools: list | None = None):
+    """Agente con herramientas (las del servidor MCP o las locales) y el tope de llamadas.
+    El prompt del sistema ya viene como primer mensaje (build_messages), por eso no se
+    pasa system_prompt aqui."""
+    return create_agent(
+        model=get_llm(),
+        tools=obtener_herramientas() if tools is None else tools,
+        middleware=[ToolCallLimitMiddleware(run_limit=MAX_LLAMADAS_HERRAMIENTAS, exit_behavior="continue")],
+    )
 
 
 def invoke_model(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -133,10 +204,14 @@ def invoke_model(messages: list[BaseMessage]) -> list[BaseMessage]:
     Cualquier fallo (red, timeout, proveedor, demasiados pasos) se vuelve AgentError.
     Un fallo de la base de conocimiento NO llega aqui: la herramienta lo convierte en
     un aviso para el modelo (ver app/tools.py).
+
+    Asincrono por dentro: las herramientas que llegan por MCP solo se pueden llamar asi.
+    /chat corre en un hilo del pool de FastAPI y el CLI en el hilo principal: ninguno
+    tiene un event loop propio, asi que asyncio.run es seguro.
     """
     try:
-        result = build_agent().invoke(
-            {"messages": messages}, config={"recursion_limit": MAX_AGENT_STEPS}
+        result = asyncio.run(
+            build_agent().ainvoke({"messages": messages}, config={"recursion_limit": MAX_AGENT_STEPS})
         )
     except Exception as exc:
         logger.error("Fallo al invocar el agente: %s", type(exc).__name__)
@@ -223,7 +298,7 @@ def extract_sources(messages: Sequence[BaseMessage], cited: set[str] | None = No
     turno: el historial entra como texto, sin resultados de herramientas.
     """
     searches = [
-        list(m.artifact or [])
+        _fragmentos(m.artifact)
         for m in messages
         if isinstance(m, ToolMessage) and m.name == buscar_conocimiento.name
     ]
@@ -249,7 +324,30 @@ def extract_sources(messages: Sequence[BaseMessage], cited: set[str] | None = No
             if key not in seen:
                 seen.add(key)
                 sources.append(source)
-    return sources
+    return sources + herramientas_usadas(messages)
+
+
+def herramientas_usadas(messages: Sequence[BaseMessage]) -> list[str]:
+    """«Herramienta: …» de cada herramienta que respondio bien en este turno, en orden.
+
+    No cuentan las que fallaron ni las que el tope de llamadas no dejo correr
+    (ToolMessage con status "error").
+    """
+    usadas: list[str] = []
+    for m in messages:
+        if isinstance(m, ToolMessage) and m.status != "error":
+            etiqueta = ETIQUETAS.get(m.name or "")
+            if etiqueta and etiqueta not in usadas:
+                usadas.append(etiqueta)
+    return usadas
+
+
+def _fragmentos(artifact) -> list[dict]:
+    """Fragmentos del RAG en el artifact: lista (herramienta local) o, por MCP,
+    {"structured_content": {"fragmentos": [...]}} (langchain-mcp-adapters)."""
+    if isinstance(artifact, dict):
+        artifact = (artifact.get("structured_content") or {}).get("fragmentos")
+    return list(artifact or [])
 
 
 def _top_documents(fragments: list[dict], n: int) -> list[dict]:

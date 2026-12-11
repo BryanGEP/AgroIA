@@ -44,6 +44,19 @@ class Settings:
     vision_url: str = os.getenv("VISION_URL", "http://127.0.0.1:8001")
     vision_timeout: float = float(os.getenv("VISION_TIMEOUT", "30"))
 
+    # Servidor MCP de AgroIA (app/mcp_servidor.py), montado en /mcp/ de esta misma app.
+    # El agente toma sus herramientas de ahi como cliente MCP; vacio = herramientas locales.
+    mcp_url: str = os.getenv("MCP_URL", "http://127.0.0.1:8000/mcp/")
+    # Segundos para listar las herramientas al cargar (si no responde, se usan las locales)
+    # y para cada llamada a una herramienta por MCP.
+    mcp_timeout_carga: float = float(os.getenv("MCP_TIMEOUT_CARGA", "5"))
+    mcp_timeout: float = float(os.getenv("MCP_TIMEOUT", "60"))
+    # Catalogo de AgroIA-Web (gateway, lista publica de productos). Vacio = la herramienta
+    # buscar_productos no se registra.
+    url_catalogo: str = os.getenv("URL_CATALOGO_AGROIA", "").rstrip("/")
+    # Segundos maximos de espera a Open-Meteo y al catalogo.
+    http_timeout_externo: float = float(os.getenv("HTTP_TIMEOUT_EXTERNO", "10"))
+
     @property
     def database_url(self) -> str:
         """URL de SQLAlchemy con el driver psycopg 3, la que espera PGVector."""
