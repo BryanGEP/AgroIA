@@ -269,11 +269,10 @@ class Rango:
             valor < self.minimo or (valor == self.minimo and not self.incluye_minimo)
         ):
             return False
-        if self.maximo is not None and (
-            valor > self.maximo or (valor == self.maximo and not self.incluye_maximo)
-        ):
-            return False
-        return True
+        return not (
+            self.maximo is not None
+            and (valor > self.maximo or (valor == self.maximo and not self.incluye_maximo))
+        )
 
 
 @dataclass(frozen=True)

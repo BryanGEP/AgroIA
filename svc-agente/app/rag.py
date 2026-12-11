@@ -108,7 +108,7 @@ def precargar() -> None:
     try:
         vector_store_por_defecto().embeddings.embed_query("precarga")
         logger.info("Base de conocimiento lista")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - la precarga es opcional: solo se avisa
         logger.warning("No se pudo precargar la base de conocimiento: %s", type(exc).__name__)
 
 

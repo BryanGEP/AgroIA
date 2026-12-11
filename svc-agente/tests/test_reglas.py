@@ -209,9 +209,9 @@ def test_parametro_desconocido_falla():
 
 def test_los_rangos_de_cada_parametro_no_dejan_huecos():
     for parametro, valores in {
-        "ph_suelo": [x / 10 for x in range(0, 141)],
-        "ph_agua": [x / 10 for x in range(0, 141)],
-        "edad_arboles": [x / 2 for x in range(0, 100)],
+        "ph_suelo": [x / 10 for x in range(141)],
+        "ph_agua": [x / 10 for x in range(141)],
+        "edad_arboles": [x / 2 for x in range(100)],
     }.items():
         for v in valores:
             assert len(evaluar_parametros(**{parametro: v}).hallazgos) == 1, (parametro, v)

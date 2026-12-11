@@ -79,7 +79,7 @@ def test_las_descripciones_dicen_cuando_usarlas():
 # --- Diagnostico por sintomas ---
 
 
-def test_sintomas_orientan_a_antracnosis_y_no_hay_fuentes_sin_rag():
+def test_sintomas_orientan_a_antracnosis_y_las_fuentes_solo_traen_la_herramienta():
     modelo = fake_model(
         llamada("diagnosticar_sintomas", {"sintomas": ["fruto_manchas_hundidas_oscuras"]}),
         "Por lo que describes, la causa probable es antracnosis. Confírmalo con un técnico.",
@@ -89,7 +89,8 @@ def test_sintomas_orientan_a_antracnosis_y_no_hay_fuentes_sin_rag():
         body = client.post("/chat", json={"message": "Tengo manchas negras hundidas en el fruto"}).json()
 
     assert "antracnosis" in body["response"]
-    assert body["fuentes"] == []  # las fuentes solo salen del RAG
+    # Sin RAG no hay documentos: solo la herramienta usada.
+    assert body["fuentes"] == ["Herramienta: sistema de reglas (diagnóstico por síntomas)"]
     resultado = resultado_de(modelo, "diagnosticar_sintomas")
     assert "Causa probable: Antracnosis" in resultado
     assert "enfermedades/antracnosis.md" in resultado  # sugiere explicar con el RAG
@@ -151,7 +152,7 @@ def test_ph_acido():
     resultado = resultado_de(modelo, "evaluar_huerto")
     assert "ph_suelo = 4.8: acido (rango provisional)" in resultado
     assert "analisis" in resultado
-    assert body["fuentes"] == []
+    assert body["fuentes"] == ["Herramienta: sistema de reglas (evaluación del huerto)"]
 
 
 def test_suelo_arcilloso_encharcado():
