@@ -68,6 +68,7 @@ LUGARES = {"results": [
 def pronostico_simulado(lluvia_prob=10, lluvia_mm=0.0, viento=5, temp=24):
     return {
         "hourly": {
+            "time": [f"2026-12-11T{h:02d}:00" for h in range(9, 15)],
             "precipitation_probability": [lluvia_prob] * 6,
             "precipitation": [lluvia_mm] + [0] * 5,
             "wind_speed_10m": [viento] * 6,
@@ -106,13 +107,17 @@ def test_clima_prefiere_michoacan_y_dice_que_conviene_fumigar():
     assert recibidas[0].url.params["countryCode"] == "MX"
     assert recibidas[1].url.params["latitude"] == "20"
     assert recibidas[1].url.params["forecast_hours"] == "6"
+    assert "Ventana evaluada: hoy, proximas 6 h (desde las 09:00" in texto
+    assert datos["ventana"].startswith("hoy") and all(
+        c["cumple"] for c in datos["criterios"]
+    )
 
 
 @pytest.mark.parametrize(
     ("cambio", "motivo"),
     [
-        ({"lluvia_prob": 70}, "lluvia"),
-        ({"lluvia_mm": 1.2}, "lluvia"),
+        ({"lluvia_prob": 70}, "probabilidad de lluvia"),
+        ({"lluvia_mm": 1.2}, "lluvia acumulada"),
         ({"viento": 18}, "viento"),
         ({"temp": 33}, "temperatura"),
     ],
@@ -123,7 +128,86 @@ def test_clima_no_conviene_fumigar_y_dice_por_que(cambio, motivo):
     )
 
     assert datos["conviene_fumigar"] is False
-    assert "NO es buen momento" in texto and motivo in texto.split("Fumigar ahora:")[1]
+    assert "NO es buen momento" in texto
+    no_cumple = next(l for l in texto.splitlines() if l.startswith("No se cumple:"))
+    si_cumple = next(l for l in texto.splitlines() if l.startswith("Si se cumple:"))
+    assert (
+        motivo in no_cumple and motivo not in si_cumple
+    )  # dice cual falla y cuales no
+
+
+def test_una_llovizna_menor_a_medio_milimetro_no_descarta_fumigar():
+    texto, datos = correr(
+        clima.pronostico(
+            "Tancitaro",
+            1,
+            cliente_clima(pronostico_simulado(lluvia_prob=0, lluvia_mm=0.2)),
+        )
+    )
+
+    assert datos["conviene_fumigar"] is True
+    assert "lluvia acumulada de 0.2 mm (debe ser menor a 0.5 mm)" in texto
+
+
+def pronostico_dos_dias(lluvia_manana_10h=0.0):
+    """Hoy llueve a todas horas; manana solo (si se pide) a las 10 h y a las 20 h, fuera de
+    la ventana de 7 a 18 h, llueve fuerte."""
+    tiempos, prob, lluvia = [], [], []
+    for fecha, llueve_todo in (("2026-12-11", True), ("2026-12-12", False)):
+        for h in range(24):
+            tiempos.append(f"{fecha}T{h:02d}:00")
+            mm = (
+                5.0
+                if llueve_todo or h == 20
+                else (lluvia_manana_10h if h == 10 else 0.0)
+            )
+            lluvia.append(mm)
+            prob.append(90 if mm else 0)
+    return {
+        "hourly": {"time": tiempos, "precipitation_probability": prob, "precipitation": lluvia,
+                   "wind_speed_10m": [4] * 48, "temperature_2m": [22] * 48},
+        "daily": {"time": ["2026-12-11", "2026-12-12"], "temperature_2m_min": [9, 9],
+                  "temperature_2m_max": [24, 24], "precipitation_sum": [40, 5],
+                  "precipitation_probability_max": [90, 90], "wind_speed_10m_max": [8, 8]},
+    }  # fmt: skip
+
+
+def test_manana_evalua_de_7_a_18_h_de_manana():
+    recibidas = []
+    texto, datos = correr(
+        clima.pronostico(
+            "Jiquilpan",
+            1,
+            cliente_clima(pronostico_dos_dias(), recibidas),
+            dia="manana",
+        )
+    )
+
+    # Hoy llueve y manana a las 20 h tambien, pero la ventana es manana de 7 a 18 h: seca.
+    assert datos["conviene_fumigar"] is True
+    assert "Ventana evaluada: manana 2026-12-12, de 7 a 18 h (hora de Mexico)" in texto
+    parametros = recibidas[1].url.params
+    assert "forecast_hours" not in parametros and parametros["forecast_days"] == "2"
+
+
+def test_manana_con_lluvia_en_la_ventana_no_conviene():
+    texto, datos = correr(
+        clima.pronostico(
+            "Jiquilpan", 3, cliente_clima(pronostico_dos_dias(2.0)), dia="mañana"
+        )
+    )
+
+    assert datos["dia"] == "manana" and datos["conviene_fumigar"] is False
+    assert "No se cumple: probabilidad de lluvia de hasta 90 %" in texto
+
+
+def test_dia_invalido_da_mensaje_claro():
+    with pytest.raises(clima.ClimaError, match="'hoy' o 'manana'"):
+        correr(
+            clima.pronostico(
+                "Jiquilpan", 1, cliente_clima(pronostico_simulado()), dia="pasado"
+            )
+        )
 
 
 def test_clima_timeout_y_municipio_inexistente_dan_mensaje_claro():
@@ -168,6 +252,48 @@ def test_catalogo_usa_los_filtros_de_svc_tienda():
     assert "Authorization" not in peticion.headers  # lista publica, sin token
     assert "Oxicloruro de cobre: $245.00 por kg (disponible)" in texto
     assert datos["productos"][0]["slug"] == "oxicloruro"
+
+
+def test_catalogo_lista_una_categoria_completa_sin_q_y_hasta_10():
+    """«¿Que fungicidas tienen?»: solo categoria, sin q. Buscar «fungicida» en el texto
+    dejaba fuera el Caldo bordeles, cuya descripcion no tiene esa palabra."""
+    recibidas = []
+    productos = [
+        {
+            "nombre": f"Fungicida {i}",
+            "slug": f"f-{i}",
+            "precio": "100.00",
+            "disponible": True,
+        }
+        for i in range(12)
+    ]
+
+    def responder(request):
+        recibidas.append(request)
+        return httpx.Response(200, json={"count": 12, "results": productos})
+
+    texto, datos = correr(catalogo.buscar(
+        "  ", "fungicidas", "http://gateway", httpx.AsyncClient(transport=httpx.MockTransport(responder))
+    ))  # fmt: skip
+
+    assert dict(recibidas[0].url.params) == {"categoria": "fungicidas"}
+    assert len(datos["productos"]) == catalogo.MAXIMO == 10
+    assert "(12 resultados)" in texto
+
+
+def test_la_descripcion_de_buscar_productos_guia_a_usar_la_categoria():
+    herramientas, _ = correr(_listar_y_llamar(crear_servidor("http://gateway:8000")))
+    herramienta = next(h for h in herramientas if h.name == "buscar_productos")
+    propiedades = herramienta.inputSchema["properties"]
+
+    assert "consulta vacia" in herramienta.description
+    assert (
+        "fertilizantes, fungicidas, herramientas, proteccion, riego"
+        in herramienta.description
+    )
+    assert herramienta.inputSchema.get("required", []) == []  # consulta es opcional
+    assert "nombre o ingrediente" in str(propiedades["consulta"])
+    assert "riego" in str(propiedades["categoria"])
 
 
 def test_catalogo_sin_respuesta_da_mensaje_claro():

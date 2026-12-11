@@ -3,6 +3,9 @@
 Usa la lista publica de productos del gateway: GET {URL_CATALOGO_AGROIA}/api/tienda/productos/
 con los filtros de svc-tienda (apps/catalogo/filters.py): `q` busca en nombre y
 descripcion, y `categoria` es el slug de la categoria. No necesita token.
+
+Para listar una categoria completa se usa solo `categoria` (sin `q`): buscar "fungicida"
+en el texto deja fuera productos cuya descripcion no dice esa palabra (el Caldo bordeles).
 """
 
 import httpx
@@ -10,7 +13,7 @@ import httpx
 from app.config import settings
 
 RUTA = "/api/tienda/productos/"
-MAXIMO = 5
+MAXIMO = 10
 SIN_RESPUESTA = (
     "ERROR: el catalogo de AgroIA-Web no respondio a tiempo; intenta mas tarde."
 )
@@ -25,14 +28,15 @@ class CatalogoError(Exception):
 
 
 async def buscar(
-    consulta: str,
+    consulta: str | None = None,
     categoria: str | None = None,
     url_base: str | None = None,
     cliente: httpx.AsyncClient | None = None,
 ) -> tuple[str, dict]:
     """(texto para el modelo, datos). Lanza CatalogoError si el catalogo no responde."""
     url_base = (url_base or settings.url_catalogo).rstrip("/")
-    params = {"q": consulta.strip()}
+    consulta = (consulta or "").strip()
+    params = {"q": consulta} if consulta else {}
     if categoria and categoria.strip():
         params["categoria"] = categoria.strip().lower()
     propio = cliente is None
@@ -57,7 +61,8 @@ async def buscar(
         for p in (cuerpo.get("results") or [])[:MAXIMO]
     ]
     if not productos:
-        return f"No hay productos en el catalogo para '{consulta}'.\n{AVISO}", {
+        buscado = " y ".join(f"{k} '{v}'" for k, v in params.items()) or "esa busqueda"
+        return f"No hay productos en el catalogo para {buscado}.\n{AVISO}", {
             "productos": []
         }
     lineas = [
