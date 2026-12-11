@@ -8,6 +8,7 @@ los documentos y las consultas se embeban con el mismo modelo y los mismos prefi
 El agente la usa a traves de la herramienta buscar_conocimiento (app/tools.py).
 """
 import logging
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -76,14 +77,26 @@ def crear_vector_store(embeddings: Embeddings | None = None, recrear: bool = Fal
     )
 
 
+# Evita que la precarga (hilo en segundo plano) y la primera pregunta creen dos PGVector
+# a la vez: langchain-postgres registraria dos veces sus clases de SQLAlchemy y toda
+# busqueda posterior fallaria con InvalidRequestError hasta reiniciar el servicio.
+_lock_vector_store = threading.Lock()
+
+
 @lru_cache(maxsize=1)
+def _vector_store_cacheado() -> VectorStore:
+    return crear_vector_store()
+
+
 def vector_store_por_defecto() -> VectorStore:
     """Una sola conexion y un solo modelo cargado para todas las consultas.
 
     Si falla (Postgres caido), lru_cache no guarda el error y la siguiente consulta
-    vuelve a intentar: el servicio se recupera solo cuando la base regresa.
+    vuelve a intentar: el servicio se recupera solo cuando la base regresa. El candado
+    hace que, si llegan dos llamadas mientras se crea, la segunda espere y reuse la misma.
     """
-    return crear_vector_store()
+    with _lock_vector_store:
+        return _vector_store_cacheado()
 
 
 def precargar() -> None:
@@ -95,7 +108,7 @@ def precargar() -> None:
     try:
         vector_store_por_defecto().embeddings.embed_query("precarga")
         logger.info("Base de conocimiento lista")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - la precarga es opcional: solo se avisa
         logger.warning("No se pudo precargar la base de conocimiento: %s", type(exc).__name__)
 
 

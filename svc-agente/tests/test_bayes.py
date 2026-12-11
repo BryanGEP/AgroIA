@@ -10,7 +10,7 @@ from app.bayes import DOMINANTE, OTRA, PROBABLE, estimar
 from app.main import app
 from app.memory import memory
 from app.prompt import SYSTEM_PROMPT
-from app.reglas import Conclusion, REGLAS_SINTOMAS, SINTOMAS
+from app.reglas import REGLAS_SINTOMAS, SINTOMAS, Conclusion
 from app.tools import estimar_probabilidades_sintomas
 from tests.fakes import fake_model
 
@@ -249,7 +249,8 @@ def test_chat_caso_ambiguo_pasa_por_bayes():
 
     texto = resultado(modelo)
     assert "Roña" in texto and "Antracnosis" in texto
-    assert body["fuentes"] == []  # las fuentes solo salen del RAG
+    # Sin RAG no hay documentos: solo la herramienta usada.
+    assert body["fuentes"] == ["Herramienta: probabilidades (Teorema de Bayes)"]
     assert set(body) == {"response", "session_id", "fuentes"}  # contrato de /chat
 
 

@@ -3,6 +3,8 @@
 # Dependencias solo para pruebas (no se instalan en la imagen de produccion).
 # El TestClient de FastAPI usa httpx/httpx2, que ya vienen fijados en requirements.txt.
 pytest==9.1.1
+# Estilo: la misma version que el repo AgroIA-Web.
+ruff==0.17.2
 
 # --- Transitivas de pytest (Pygments y colorama ya vienen en requirements.txt) ---
 iniconfig==2.3.1

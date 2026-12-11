@@ -12,7 +12,10 @@ import uuid
 from collections.abc import Callable
 
 from langchain_core.documents import Document
-from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
+from langchain_text_splitters import (
+    MarkdownHeaderTextSplitter,
+    RecursiveCharacterTextSplitter,
+)
 
 from ingesta.documentos import DocumentoFuente
 

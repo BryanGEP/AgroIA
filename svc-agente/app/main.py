@@ -22,20 +22,28 @@ from app import rag
 from app.agent import AgentError, chat_with_sources
 from app.bitacora import registrar
 from app.config import settings
+from app.mcp_servidor import crear_servidor
 from app.sessions import reply_with_session
 
 # Maximo de mensajes de historial que acepta /chat en una peticion.
 MAX_HISTORY = 50
 
 
+# Servidor MCP de AgroIA (app/mcp_servidor.py), en /mcp/ de esta misma app: el agente lo
+# usa como cliente MCP (app/agent.py) y comparte los modelos ya cargados.
+servidor_mcp = crear_servidor()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # En segundo plano: el servicio acepta peticiones mientras carga el modelo.
     threading.Thread(target=rag.precargar, daemon=True).start()
-    yield
+    async with servidor_mcp.session_manager.run():
+        yield
 
 
 app = FastAPI(title="AgroIA - svc-agente", version="0.1.0", lifespan=lifespan)
+app.mount("/mcp", servidor_mcp.streamable_http_app())
 
 # CORS abierto para pruebas locales (ajustar en produccion).
 app.add_middleware(
@@ -92,7 +100,7 @@ def chat_endpoint(req: ChatRequest):
             "chat_error",
             logging.ERROR,
             session_id=session_id,
-            pregunta=req.message,
+            largo_pregunta=len(req.message),
             error=str(exc),
             modelo=settings.llm_model,
             proveedor=settings.llm_provider,
@@ -107,9 +115,10 @@ def chat_endpoint(req: ChatRequest):
     registrar(
         "chat_respuesta",
         session_id=session_id,
-        pregunta=req.message,
-        response=respuesta.response,
-        fuentes=respuesta.fuentes,
+        largo_pregunta=len(req.message),
+        largo_respuesta=len(respuesta.response),
+        herramientas=[f for f in respuesta.fuentes if f.startswith("Herramienta:")],
+        documentos_citados=sum(not f.startswith("Herramienta:") for f in respuesta.fuentes),
         modelo=uso.modelo if uso else settings.llm_model,
         proveedor=uso.proveedor if uso else settings.llm_provider,
         tokens_entrada=uso.tokens_entrada if uso else None,

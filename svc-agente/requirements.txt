@@ -19,6 +19,11 @@ python-dotenv==1.2.4
 pydantic==2.14.1
 PyYAML==6.0.3
 
+# --- MCP: servidor de herramientas (SDK oficial) y el agente como cliente ---
+# mcp se queda en 1.x: langchain-mcp-adapters 0.3.2 pide mcp<2.
+mcp==1.30.0
+langchain-mcp-adapters==0.3.2
+
 # --- RAG: ingesta y recuperacion (embeddings locales + pgvector) ---
 langchain-postgres==0.0.19
 psycopg[binary]==3.3.6
@@ -33,10 +38,13 @@ annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1
 asyncpg==0.32.0
+attrs==26.1.0
 certifi==2026.10.19
+cffi==2.1.1
 charset-normalizer==3.5.2
 click==8.5.0
 cloudpickle==3.1.2
+cryptography==51.0.1
 distro==1.9.0
 filelock==4.2.4
 fsspec==2026.9.0
@@ -47,6 +55,7 @@ hf-xet==1.7.0
 httpcore2==2.16.0
 httpcore==1.0.9
 httptools==0.9.0
+httpx-sse==0.4.3
 httpx2==2.16.0
 httpx==0.28.1
 huggingface_hub==1.33.0
@@ -55,11 +64,13 @@ Jinja2==3.1.6
 joblib==1.6.0
 jsonpatch==1.36
 jsonpointer==3.4
+jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
 langchain-protocol==0.0.20
-langgraph==1.2.19
 langgraph-checkpoint==4.3.1
 langgraph-prebuilt==1.1.1
 langgraph-sdk==0.4.11
+langgraph==1.2.19
 langsmith==0.14.12
 markdown-it-py==4.2.0
 MarkupSafe==3.0.4
@@ -75,12 +86,18 @@ packaging==26.3
 pgvector==0.3.6
 psycopg-binary==3.3.6
 psycopg-pool==3.3.3
+pycparser==3.12
+pydantic-settings==2.16.4
 pydantic_core==2.50.1
 Pygments==2.21.0
+PyJWT==2.15.1
+python-multipart==0.0.34
+referencing==0.37.0
 regex==2026.9.29
 requests-toolbelt==1.0.0
 requests==2.34.2
 rich==15.0.0
+rpds-py==2026.9.1
 safetensors==0.8.0
 scikit-learn==1.9.1
 scipy==1.18.1
@@ -88,6 +105,7 @@ setuptools==84.2.1
 shellingham==1.5.4
 sniffio==1.3.1
 SQLAlchemy==2.1.6
+sse-starlette==3.7.1
 starlette==1.9.0
 sympy==1.14.0
 tenacity==9.2.1
@@ -96,8 +114,8 @@ tokenizers==0.23.3
 tqdm==4.70.1
 truststore==0.10.5
 typer==0.27.3
-typing_extensions==4.16.0
 typing-inspection==0.4.4
+typing_extensions==4.16.0
 urllib3==2.8.0
 uuid_utils==0.18.0
 watchfiles==1.3.0
@@ -107,3 +125,4 @@ zstandard==0.25.0
 uvloop==0.23.0; sys_platform != "win32"
 colorama==0.4.6; sys_platform == "win32"
 tzdata==2026.5; sys_platform == "win32"
+pywin32==312; sys_platform == "win32"
