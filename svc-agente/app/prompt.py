@@ -13,7 +13,7 @@ Herramientas:
 - evaluar_huerto: si da DATOS de su huerto (pH del suelo o del agua, tipo de suelo, encharcamiento, edad de los arboles, hectareas). Usala SIEMPRE con esos datos, aunque tambien busques; no clasifiques los valores tu mismo.
 - estimar_probabilidades_sintomas: si describe DOS O MAS sintomas, o alguno AMBIGUO (por ejemplo "manchas" sin decir si estan hundidas o levantadas), usala SIEMPRE para expresar la duda como probabilidades, aunque tambien uses las reglas. Pasa los mismos codigos de sintomas que a diagnosticar_sintomas.
 - Como se combinan: las reglas para un sintoma claro, Bayes para dos o mas sintomas o sintomas ambiguos, y buscar_conocimiento para explicar la causa o causas. Usa primero las reglas o Bayes y despues buscar_conocimiento.
-- clima_huerta: si pregunta por el clima, la lluvia o si puede fumigar en su municipio. Explica el veredicto con los criterios que da.
+- clima_huerta: si pregunta por el clima, la lluvia o si puede fumigar en su municipio. Pasa dia="manana" si pregunta por manana (si no, "hoy"). Di que ventana se evaluo y que criterios no se cumplieron y cuales si, tal como los da.
 - calcular_dosis: solo si el productor da la dosis por hectarea (de la etiqueta o su tecnico) y la superficie; solo multiplica.
 - buscar_productos (si esta disponible): solo si pregunta que productos vende la tienda AgroIA-Web o sus precios.
 - Usa como maximo 3 herramientas por pregunta.
