@@ -157,9 +157,10 @@ def test_log_estructurado_de_respuesta_con_modelo_proveedor_y_tokens():
     campos = espia.call_args.kwargs
     assert evento == "chat_respuesta"
     assert campos["session_id"] == "s-log"
-    assert campos["pregunta"] == "¿Qué es la roña?"
-    assert campos["response"] == "La roña es un hongo."
-    assert campos["fuentes"] == []
+    assert campos["largo_pregunta"] == len("¿Qué es la roña?")
+    assert campos["largo_respuesta"] == len("La roña es un hongo.")
+    assert campos["herramientas"] == [] and campos["documentos_citados"] == 0
+    assert not {"pregunta", "response", "fuentes"} & set(campos)  # nada de texto
     assert campos["modelo"] == "openai/gpt-oss-120b"
     assert campos["proveedor"] == settings.llm_provider
     assert (campos["tokens_entrada"], campos["tokens_salida"], campos["tokens_totales"]) == (1200, 80, 1280)
@@ -176,7 +177,8 @@ def test_log_estructurado_cuando_falla_el_llm():
     evento, nivel = espia.call_args.args
     assert evento == "chat_error"
     assert nivel == logging.ERROR
-    assert espia.call_args.kwargs["pregunta"] == "Hola"
+    assert espia.call_args.kwargs["largo_pregunta"] == len("Hola")
+    assert "pregunta" not in espia.call_args.kwargs
     assert espia.call_args.kwargs["proveedor"] == settings.llm_provider
 
 
@@ -190,14 +192,16 @@ def test_registrar_escribe_una_linea_json():
     captura = _Captura()
     bitacora.logger.addHandler(captura)
     try:
-        registrar("chat_respuesta", pregunta="¿Qué es la roña?", tokens_entrada=10)
+        registrar("chat_respuesta", pregunta="¿Qué es la roña?", response="Un hongo.",
+                  modelo="baño", tokens_entrada=10)  # fmt: skip
     finally:
         bitacora.logger.removeHandler(captura)
 
     registro = json.loads(lineas[0])
     assert registro["evento"] == "chat_respuesta"
-    assert registro["pregunta"] == "¿Qué es la roña?"  # acentos legibles, sin ñ
-    assert "ñ" in lineas[0]
+    assert "pregunta" not in registro and "response" not in registro  # el texto nunca se guarda
+    assert "roña" not in lineas[0]
+    assert registro["modelo"] == "baño" and "ñ" in lineas[0]  # acentos legibles
     assert registro["tokens_entrada"] == 10
     assert registro["fecha"].endswith("Z")
 
